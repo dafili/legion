@@ -316,6 +316,10 @@ class Spec(Config):
             # checked per role: a role outside a sandbox would not reach it
             raise ValueError("resources.gateway needs a sandbox backend (e2b, hf-sandbox) on compute "
                              "hf-jobs: sandboxes reach it on the worker job's public port")
+        if gateway and (google := [n for n, r in self.roles().items()
+                                   if self.harness_of(r) == "antigravity"]):
+            raise ValueError(f"agents.roles.{google[0]}: harness antigravity cannot run behind "
+                             "resources.gateway, which does not relay Google's generateContent API")
         if (self.resources.get("world") or {}).get("transport") == "gateway" and not gateway:
             raise ValueError("resources.world transport gateway needs resources.gateway")
         if (self.resources.get("message_board") or {}).get("transport") == "gateway" and \
