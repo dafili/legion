@@ -47,9 +47,10 @@ files and the board export are then only in the Slurm run directory: export the 
   run.json      the run's and the agent's outcome (legion.results), the sweep axes
   prompts.md    the team text, the loop, final and resume prompts (the run's compiled spec)
   events.jsonl  Legion's own log of the agent: loop prompts, turns, tokens
-  latency.jsonl the agent's latency summary (below)
   board.md      the message board as one timeline; board.jsonl, channels.json as exported
 <out>/<job>/latency.json                     the run's derived latency (below)
+<out>/<job>/latency.jsonl                    every agent's latency summary (below), one after
+                                              another, also a spawned agent's without a Trial
 <out>/index.jsonl                             one row per Trial: job, run, status (the sweep's),
                                               run_id, run_outcome, reasons, axes, selected, agent,
                                               agent_outcome, trial, task, reward, answer,
@@ -117,22 +118,28 @@ What each harness records, and what is approximated:
   thread created before the prompt. A `spawn.prompt` arrives as the target's next prompt after
   the call returned. The sender's clock is read at the send, by wall time, so clock skew
   between the board and the workers shifts it slightly. A spawn happens when the parent's
-  `spawn.spawn` result names the child (else just before the child's first event); the parent
+  `spawn.spawn` result names the child, or just before the child's first event when that is
+  earlier (or no result names it); the parent
   comes from the child's `session_started` event. `legion prompt --children` is the operator's,
   not an agent's, so it moves no clock.
 - A Claude Code Task subagent's calls (its sidechain) are charged as calls of their own context
-  on the agent's clock, one after another even when several ran at once; the Task tool's own
-  wall time is not counted.
+  on the agent's clock, one after another even when several ran at once, and its tools count as
+  the agent's tools (in the union); the Task tool's own wall time is not counted, as it holds
+  the subagent's calls at real speed.
+- A tool call is classified by the first `legion-tool NAME` its command runs: words in its
+  arguments (a report that mentions `message_board.wait`) do not change it.
 
 **How it is computed.** Pass 1 turns each agent's session files into a summary that keeps no
-text, written to the agent's latest Trial as `artifacts/legion/latency.jsonl`. The worker records
-it after every turn, reading only the lines the turn added, as `harness/latency.jsonl` next to
-the sessions it syncs. The export uses that record when it still matches the sessions (its
-header's `sources` gives the bytes read of each file), and otherwise reads the session files
-line by line itself (a process pool for many agents): older runs, or sessions that changed after
-the agent's last turn. Both give the same summary. Pass 2 indexes the board once and replays the summaries in
+text. The worker records it at the end of every burst, reading only the lines the burst added, as
+`harness/latency.jsonl` next to the sessions it syncs. The export uses that record when it still
+matches the sessions (its header's `sources` gives the bytes read of each file), and otherwise
+reads the session files line by line itself (a process pool for many agents, at most as many as
+its CPU quota allows and 16): older runs, or sessions that changed after the agent's last burst.
+Both give the same summary. The export writes every agent's summary one after another to
+`<job>/latency.jsonl` (each starts with its header line). Pass 2 indexes the board once and
+replays the summaries in
 wall-clock order at the given rates. The summary format, `legion-latency/1`, one JSON object
-per line, times in epoch seconds and tokens (not seconds):
+per line, times in epoch seconds and tokens (not seconds); pass 2 refuses another format:
 
 | line | fields |
 |---|---|

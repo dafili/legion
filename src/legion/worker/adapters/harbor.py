@@ -287,6 +287,8 @@ class HarborAdapter:
         # Harbor's download as it ends)
         if self._open and self.alive() and not self._closing and agent.channel.ready.is_set():
             await agent.pull_sessions()
+        if self._latency is not None:  # bursts run one at a time: one update at a time
+            await asyncio.to_thread(self._record_latency)
         self._exit()
 
     async def close(self, timeout: float | None = None) -> Any:
@@ -351,15 +353,12 @@ class HarborAdapter:
 
     # ------------------------------------------------------------------ Trials
     def _emit(self, ev: AdapterEvent) -> None:
-        if ev.kind == "turn_ended" and self._latency is not None:
-            self._record_latency()
         self._queue.put(ev)  # between bursts it waits for the next one (a failure, usage)
 
     def _record_latency(self) -> None:
-        """The agent's latency summary (legion.latency) after a turn, from the session lines
-        the turn added, for `legion export` to read instead of the raw sessions.
-        shortcut: runs on the event loop; the first one after a relaunch reads every session
-        file (about a second for 50 MB): move it to a thread if that shows."""
+        """The agent's latency summary (legion.latency) at the end of a burst, once its sessions
+        are in the home (unmounted ones are pulled in stop()), from the lines the burst added,
+        for `legion export` to read instead of the raw sessions. Run in a thread."""
         path = self.home / latency.RECORD
         temporary = path.with_name(path.name + TMP_SUFFIX)
         try:
