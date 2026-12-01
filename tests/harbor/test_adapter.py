@@ -25,7 +25,7 @@ from harbor.models.trial.config import TrialConfig
 from harbor.models.trial.result import ExceptionInfo, TrialResult
 from harbor.models.verifier.result import VerifierResult
 
-from legion import secrets_file
+from legion import latency, secrets_file
 from legion.harbor import agent as legion_agent
 from legion.harbor import launch, networking
 from legion.harbor.agent import LegionPi
@@ -464,6 +464,9 @@ async def test_codex_and_claude_code_turns_resume_their_sessions(
     assert calls and (harness == "codex" or calls[0]["arguments"] == {"command": "ls"})
     u = evs[-2].usage
     assert (evs[-2].model, u.input, u.cache_read, u.output) == ("native-model", 1000, 500, 100)
+    record = a.home / latency.RECORD  # the turn's latency summary, synced with the sessions
+    assert json.loads(record.read_text().splitlines()[0])["format"] == latency.FORMAT
+    assert record in a.artifact_files()
     await a.send("Second.")
     await read(events, "turn_ended")
     assert resume not in fakes.pi[0] and "TASK" in fakes.prompts[0]

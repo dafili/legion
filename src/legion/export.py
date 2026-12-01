@@ -791,18 +791,23 @@ def run_latency(found: dict[str, Agent], harnesses: dict[str, str], board: Path 
                 secrets: Secrets) -> dict | None:
     """The run's derived latency (legion.latency), with what it is missing; each agent's
     summary goes next to its latest Trial's events. None when no agent kept sessions."""
-    jobs, missing = [], []
+    jobs, ready, missing = [], [], []
     for agent in found.values():
         sessions = safe_dir(agent.home, "harness/sessions") if agent.home else None
         if sessions is None:
             missing.append(agent.name)
             continue
-        harness = harnesses[agent.name]
-        jobs.append((agent.name, harness, sessions, load(HARNESSES[harness].agent).SESSION_GLOB,
-                     safe_file(agent.home, f"sessions/{agent.name}.jsonl")))
-    if not jobs:
+        glob = load(HARNESSES[harnesses[agent.name]].agent).SESSION_GLOB
+        events = safe_file(agent.home, f"sessions/{agent.name}.jsonl")
+        if (summary := latency.recorded(sessions.parent, glob)) is not None:  # the worker's
+            summary[0] |= {"agent": agent.name,
+                           "parent": latency.parent_of(events) if events else None}
+            ready.append(summary)
+        else:
+            jobs.append((agent.name, harnesses[agent.name], sessions, glob, events))
+    if not ready and not jobs:
         return None
-    summaries = latency.summarize_all(jobs)
+    summaries = ready + latency.summarize_all(jobs)
     index = latency.Board(board)
     derived = latency.derive(summaries, index, *rates)
     skipped = {s[0]["agent"]: s[0]["skipped"] for s in summaries if s[0]["skipped"]}

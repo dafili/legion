@@ -477,7 +477,7 @@ def test_derived_latency_replays_the_five_rules(tmp_path):
                                    PI_GLOB, events if name == "worker" else None)
                  for name, e in sessions.items()]
     assert summaries[1][0] == {"format": latency.FORMAT, "agent": "worker", "harness": "pi",
-                               "parent": "lead", "skipped": 0}
+                               "parent": "lead", "skipped": 0, "sources": {"s.jsonl": 937}}
     derived = latency.derive(summaries, latency.Board(board), prefill_rate=100, decode_rate=10)
     assert derived["agents"] == {"lead": 67.6, "peer": 34.5, "worker": 40.6}
     assert (derived["latency_s"], derived["critical_agent"]) == (67.6, "lead")
@@ -618,3 +618,32 @@ def test_an_unreadable_session_or_board_never_stops_the_export(run, tmp_path):
     res = CliRunner().invoke(cli.app, ["export", str(run), "--out", str(tmp_path / "o2"),
                                        "--decode-rate", "0"])
     assert res.exit_code == 1 and "must be positive" in res.output
+
+
+def test_the_workers_record_matches_reading_the_sessions_and_export_prefers_it(run, tmp_path):
+    """A Recorder fed turn by turn (a line half written at one update) gives the summary that
+    reading the finished sessions gives. The export reads a record that still matches the
+    sessions, and reads the sessions when they changed after it."""
+    lines = [json.dumps(e) + "\n" for e in pi_entries(
+        ("call", 1, 1000, 50, [("a", "cat x", "x", 3, 2000)]), ("user", 4, "Next."),
+        ("call", 5, 1300, 20, []), ("compaction", 6, 1200, 60), ("call", 7, 400, 5, []))]
+    session = tmp_path / "home" / "sessions" / "s.jsonl"
+    write(session, "".join(lines[:2]) + lines[2][:10])  # the turn's last line is being written
+    recorder = latency.Recorder("a", "pi", session.parent, PI_GLOB)
+    recorder.update()
+    write(session, "".join(lines))
+    record = recorder.update()
+    assert record == latency.summarize("a", "pi", session.parent, PI_GLOB)
+    write(session.parent.parent / latency.RECORD, latency.dumps(record))
+    assert latency.recorded(session.parent.parent, PI_GLOB) == record
+    with session.open("a") as f:
+        f.write(lines[-1])  # sessions that grew after the record
+    assert latency.recorded(session.parent.parent, PI_GLOB) is None
+
+    home = run / "agent" / "agent-001" / "harness"
+    record = latency.summarize("agent-001", "pi", home / "sessions", PI_GLOB)
+    record[1:] = [{"type": "call", "ts": T0, "new": 0, "out": 500}]  # 10 s: not the sessions'
+    write(home / latency.RECORD, latency.dumps(record))
+    out = tmp_path / "out"
+    assert CliRunner().invoke(cli.app, ["export", str(run), "--out", str(out)]).exit_code == 0
+    assert json.loads((out / RUN / "latency.json").read_text())["agents"]["agent-001"] == 10.0

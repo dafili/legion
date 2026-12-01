@@ -47,8 +47,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from legion import latency
 from legion.models import DEAD_AFTER, HEARTBEAT_INTERVAL, TypeSpec, parse_duration
 from legion.redact import TMP_SUFFIX, secret_forms, write_scrubbed
+from legion.registry import load
 from legion.secrets_file import exposed
 from legion.worker.adapters.base import AdapterEvent, EventQueue, ResumeError
 from legion.worker.harbor import (
@@ -112,6 +114,7 @@ class HarborAdapter:
         self._finishing: dict[str, asyncio.Task] = {}
         self._network_id = uuid.uuid4().hex[:8]  # names and labels this adapter's networks
         self._output_budget: Callable[[], int | None] | None = None
+        self._latency: latency.Recorder | None = None  # the sessions' summary, from the 1st Trial
 
     def set_output_budget(self, fn: Callable[[], int | None]) -> None:
         """Per-turn remaining output token callback supplied by AgentRuntime."""
@@ -124,9 +127,11 @@ class HarborAdapter:
 
     def artifact_files(self) -> list[Path]:
         """The kept Trials' files, without those still being written (write_scrubbed's
-        TMP_SUFFIX, a restore's PART_SUFFIX)."""
+        TMP_SUFFIX, a restore's PART_SUFFIX), and the latency summary."""
+        record = self.home / latency.RECORD
         return [p for p in (self.home / "results").rglob("*") if p.is_file() and not p.is_symlink()
-                and not p.name.endswith((TMP_SUFFIX, PART_SUFFIX))]
+                and not p.name.endswith((TMP_SUFFIX, PART_SUFFIX))] + (
+            [record] if record.is_file() else [])
 
     def secrets(self) -> set[str]:
         """Every secret to keep out of this agent's kept files: its current Trial's, those of
@@ -346,7 +351,22 @@ class HarborAdapter:
 
     # ------------------------------------------------------------------ Trials
     def _emit(self, ev: AdapterEvent) -> None:
+        if ev.kind == "turn_ended" and self._latency is not None:
+            self._record_latency()
         self._queue.put(ev)  # between bursts it waits for the next one (a failure, usage)
+
+    def _record_latency(self) -> None:
+        """The agent's latency summary (legion.latency) after a turn, from the session lines
+        the turn added, for `legion export` to read instead of the raw sessions.
+        shortcut: runs on the event loop; the first one after a relaunch reads every session
+        file (about a second for 50 MB): move it to a thread if that shows."""
+        path = self.home / latency.RECORD
+        temporary = path.with_name(path.name + TMP_SUFFIX)
+        try:
+            temporary.write_text(latency.dumps(self._latency.update()), encoding="utf-8")
+            os.replace(temporary, path)  # BucketSync never sees half a file
+        except Exception as exc:  # noqa: BLE001 - a side record: never the turn's failure
+            log.warning("%s: latency summary not recorded: %s", self.agent, exc)
 
     def _exit(self) -> None:
         if self._open:
@@ -462,6 +482,9 @@ class HarborAdapter:
         # shortcut: two runs of one swarm name on one host still share names; add a run id then
         tc.trial_name = f"{swarm + '-' if swarm else ''}{self.agent}-t{self.attempt}"
         tc.agent.name, tc.agent.import_path = None, HARNESSES[config.harness].agent
+        if self._latency is None:
+            self._latency = latency.Recorder(self.agent, config.harness, self.home / "sessions",
+                                             load(tc.agent.import_path).SESSION_GLOB)
         # the turn server serves turns for trial_hours; its last turn may take a turn_timeout more
         tc.agent.override_timeout_sec = (
             trial_seconds + parse_duration(self.spec.turn_timeout).total_seconds())
