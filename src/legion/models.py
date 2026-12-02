@@ -141,8 +141,10 @@ def _pricing_row(v: list[float], where: str) -> list[float]:
 HF_ROUTER_URL = "https://router.huggingface.co/v1"
 # `hf_router.provider` values that let the router pick the provider per request
 ROUTER_POLICIES = ("fastest", "cheapest", "preferred")
-# What a Trial gets for servers that take no key: Pi needs a key reference all the same
-NO_KEY_ENV, NO_KEY = "LEGION_INFERENCE_KEY", "none"
+# What a Trial gets for servers that take no key: Pi needs a key reference, not a value
+# (an empty one: Harbor scrubs a key's value from Trial files, and a word such as "none"
+# would also rewrite every ordinary occurrence of it, corrupting JSON such as \none_minus)
+NO_KEY_ENV, NO_KEY = "LEGION_INFERENCE_KEY", ""
 _ROUTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 

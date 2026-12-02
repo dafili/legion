@@ -130,8 +130,8 @@ class TaskSettings(Settings):
 
 def inference_key(inference: Inference, environ=None) -> str:
     """The inference key for `inference`. HF_TOKEN falls back to the logged-in token
-    (`hf auth login`), as for the Space board; servers that take no key get a placeholder, since
-    Pi needs a key all the same."""
+    (`hf auth login`), as for the Space board; servers that take no key get an empty key, since
+    Pi needs a key reference all the same."""
     environ = os.environ if environ is None else environ
     name = inference.key_env
     if name is None:
@@ -293,9 +293,9 @@ class Config(Settings):
             self.inference.request_model(self.model),
             lambda key, *others: next(
                 (
-                    (name, environment[name])
-                    for name in (key, *others)
-                    if environment.get(name)
+                    (candidate, environment[candidate])
+                    for candidate in (key, *others)
+                    if candidate in environment
                 ),
                 None,
             ),

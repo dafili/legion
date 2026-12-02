@@ -215,7 +215,7 @@ async def _run_experiment(config: Config):
         {"name": name, "role": role, "status": "pending", "rewards": None}
         for name, role in roster.items()
     ]
-    secrets = [api_key]
+    secrets = [api_key] if api_key else []
     resources = Resources(
         config.resources_dir,
         for_backend(config.resources, config.environment.backend),
